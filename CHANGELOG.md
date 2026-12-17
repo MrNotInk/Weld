@@ -9,8 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Removed PyInstaller builds and legacy Nuitka options. Installs always prepare executable Python scripts and copy libraries as-is; old compiler settings are ignored.
+
 ### Added
 
+- `weld --new` includes all supported package options in the generated `config.json`, with behavior-preserving defaults.
 - `docs/` with focused guides, linked from the README:
   `project.md` (manual project layout, `config.json`, `bin/libs/`, building and
   zipping an archive, common mistakes), `weld.md` (every command, build/install/

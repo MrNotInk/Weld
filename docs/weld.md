@@ -90,7 +90,7 @@ weld --run myapp --flag value
 Installed scripts are Python scripts, not native binaries: the interpreter in
 the shebang and the app's dependencies must be available at run time. Scripts
 keep their original shebang when present; otherwise `#!/usr/bin/env python3` is
-added. Nuitka flags are accepted but ignored.
+added.
 
 ---
 
@@ -154,16 +154,15 @@ modules — including new pre-releases where Cython builds may crash.
 
 ```toml
 [weld]
-compiler = "nuitka"        # legacy name: executable Python scripts; or "pyinstaller"
 default_version = "1.0.0"  # used by --new
 auto_pip_install = true    # install deps on --install (packages may override)
-nuitka_opts = []           # legacy, saved and ignored
 ruff_opts = ["--no-cache", "--output-format=concise"]
 ```
 
 Manage Ruff options with `-Wruff "<opt>"` / `-Eruff "<opt>"` (repeatable;
-`--stats` and `--doctor` show the current list). `-Wnuitka` / `-Enuitka` still
-save and remove the legacy list.
+`--stats` and `--doctor` show the current list). Old `compiler`,
+`libs_compiler`, and `nuitka_opts` settings are ignored; the Nuitka flags and
+PyInstaller builds are no longer supported.
 
 ---
 

@@ -114,20 +114,16 @@ _ENV_SHEBANG_FORBIDDEN = re.compile(r"[\x00\n\r'\"]")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ENTRY_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]*$")
 
-# Saved tool options, managed with -Wnuitka / -Enuitka / -Wruff / -Eruff
-# (or by editing config.toml). Legacy Nuitka options are retained but ignored.
-_DEFAULT_NUITKA_OPTS: list[str] = []
+# Saved Ruff options, managed with -Wruff / -Eruff or config.toml.
 _DEFAULT_RUFF_OPTS: list[str] = ["--no-cache", "--output-format=concise"]
 
 # CLI flags that add (-W...) or remove (-E...) saved tool options.
-_TOOL_OPT_FLAGS = ("-Wnuitka", "-Enuitka", "-Wruff", "-Eruff")
+_TOOL_OPT_FLAGS = ("-Wruff", "-Eruff")
 
 DEFAULT_CONFIG = {
     "weld": {
-        "compiler":         "nuitka",
         "default_version":  "1.0.0",
         "auto_pip_install": True,
-        "nuitka_opts":      list(_DEFAULT_NUITKA_OPTS),
         "ruff_opts":        list(_DEFAULT_RUFF_OPTS),
     }
 }
@@ -1742,31 +1738,23 @@ def _weld_settings() -> dict:
     return settings if isinstance(settings, dict) else {}
 
 
-def get_compiler() -> str:
-    val = str(_weld_settings().get("compiler", "nuitka")).lower()
-    if val not in ("nuitka", "pyinstaller"):
-        _print(f"{_YELLOW}Warning:{_RESET} Unknown compiler '{val}', falling back to nuitka")
-        return "nuitka"
-    return val
-
-
 def get_auto_pip_install() -> bool:
     return bool(_weld_settings().get("auto_pip_install", True))
 
 
 # ---------------------------------------------------------------------------
-# Saved tool options (-Wnuitka / -Enuitka / -Wruff / -Eruff)
+# Saved Ruff options (-Wruff / -Eruff)
 # ---------------------------------------------------------------------------
 
-_TOOL_OPT_CONFIG_KEYS = {"nuitka": "nuitka_opts", "ruff": "ruff_opts"}
-_TOOL_OPT_DEFAULTS = {"nuitka": _DEFAULT_NUITKA_OPTS, "ruff": _DEFAULT_RUFF_OPTS}
-_TOOL_OPT_EXAMPLES = {"nuitka": "--standalone", "ruff": "--ignore=F401"}
+_TOOL_OPT_CONFIG_KEYS = {"ruff": "ruff_opts"}
+_TOOL_OPT_DEFAULTS = {"ruff": _DEFAULT_RUFF_OPTS}
+_TOOL_OPT_EXAMPLES = {"ruff": "--ignore=F401"}
 
 
 def _get_tool_opts(tool: str) -> list[str]:
-    """Return the saved extra options for *tool* ("nuitka" or "ruff").
+    """Return the saved extra options for *tool* ("ruff").
 
-    Reads ``nuitka_opts`` / ``ruff_opts`` from the ``[weld]`` section of
+    Reads ``ruff_opts`` from the ``[weld]`` section of
     ``~/.weld/config.toml``.  The value may be a list of option strings or a
     single shell-style string; each entry is split with :mod:`shlex` so
     ``"--jobs=4 --quiet"`` counts as two options.  Missing or invalid
@@ -1810,11 +1798,6 @@ def _get_tool_opts(tool: str) -> list[str]:
         )
         return defaults
     return opts
-
-
-def get_nuitka_opts() -> list[str]:
-    """Return legacy options for compatibility; script preparation ignores them."""
-    return _get_tool_opts("nuitka")
 
 
 def get_ruff_opts() -> list[str]:
@@ -1906,8 +1889,6 @@ def _apply_tool_opt_changes(
 
     current = shlex.join(opts) if opts else "(none)"
     _print(f"{_DIM}Current {tool} options: {current}  (config: {WELD_CONFIG}){_RESET}")
-    if tool == "nuitka":
-        _print(f"{_DIM}Legacy Nuitka options are saved for compatibility but ignored.{_RESET}")
     return True
 
 
@@ -2156,13 +2137,12 @@ def _gil_enabled_shebang(shebang: bytes) -> bytes:
     return _augment_shebang(shebang, enable_gil=True)
 
 
-def compile_py_nuitka(
+def prepare_python_script(
     full_path: str, cwd: str,
     line_cb=None,
-    opts: list[str] | None = None,
     *, enable_gil: bool = False, env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess:
-    """Turn a .py file into an executable Python script without Nuitka.
+    """Turn a .py file into an executable Python script.
 
     Relative paths are resolved against *cwd*. The output is next to the
     source with only the final .py suffix removed. An existing shebang is
@@ -2173,8 +2153,7 @@ def compile_py_nuitka(
     *env* adds ``NAME='value'`` assignments to the shebang, so they are set only
     for that command and never leak into the caller's environment.
 
-    The legacy name, *opts* (ignored), callback, and CompletedProcess return
-    value are retained for compatibility. The source is removed only after
+    The source is removed only after
     the output has been written and chmod'ed successfully, and an existing
     output is never overwritten.
     """
@@ -2231,44 +2210,13 @@ def compile_py_nuitka(
     return subprocess.CompletedProcess([full_path], 0, stdout="", stderr="")
 
 
-def compile_py_pyinstaller(full_path: str, cwd: str) -> subprocess.CompletedProcess:
-    """
-    Compile *full_path* with PyInstaller (--onefile).
-    *full_path* must be an absolute path to the .py file.
-    """
-    if not os.path.isabs(full_path):
-        full_path = os.path.join(cwd, full_path)
-
-    result = _run_logged(
-        [
-            "pyinstaller", "--onefile",
-            "--distpath", cwd,
-            "--workpath", os.path.join(cwd, "_pyibuild"),
-            "--specpath", cwd,
-            full_path,
-        ],
-        cwd=cwd, capture_output=True, text=True, check=False,
-    )
-
-    # Clean up PyInstaller leftovers
-    base = os.path.splitext(os.path.basename(full_path))[0]
-    for leftover in [
-        os.path.join(cwd, base + ".spec"),
-        os.path.join(cwd, "_pyibuild"),
-    ]:
-        if os.path.exists(leftover):
-            (shutil.rmtree if os.path.isdir(leftover) else os.remove)(leftover)
-
-    return result
-
-
-def _compile_nuitka_live(
-    full_path: str, cwd: str, label: str, opts: list[str] | None = None,
+def _prepare_script_live(
+    full_path: str, cwd: str, label: str,
     *, enable_gil: bool = False, env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess:
-    """Prepare an executable script and display its status (legacy name)."""
-    result = compile_py_nuitka(
-        full_path, cwd, opts=opts, enable_gil=enable_gil, env=env,
+    """Prepare an executable script and display its status."""
+    result = prepare_python_script(
+        full_path, cwd, enable_gil=enable_gil, env=env,
     )
     icon = f"{_GREEN}✔{_RESET}" if result.returncode == 0 else f"{_RED}✘{_RESET}"
     _write(f"\r{_CLEAR_LINE}{icon} {label}\n")
@@ -3005,9 +2953,6 @@ def _cmd_install(wld_file: str, log_action: bool = True) -> None:
                 f"(auto_pip_install = false){_RESET}"
             )
 
-    compiler    = get_compiler()
-    nuitka_opts = get_nuitka_opts() if compiler == "nuitka" else []
-
     with tempfile.TemporaryDirectory(prefix="weld-install-") as tmp:
         with spinner("Extracting wld archive"):
             _extract_wld_archive(wld_file, tmp)
@@ -3020,7 +2965,7 @@ def _cmd_install(wld_file: str, log_action: bool = True) -> None:
 
         # Rename the entry script (main.py unless config.json says otherwise)
         # to <pkg>.py so the executable is named after the package. Prepare
-        # scripts / compile inside the temporary directory so a failure can
+        # scripts inside the temporary directory so a failure can
         # never leave half-installed files in ~/.weld.
         entry_file = _resolve_entry(tmp_bin, config.get("entry"), "archive config.json")
         if entry_file and entry_file != "main.py":
@@ -3045,36 +2990,19 @@ def _cmd_install(wld_file: str, log_action: bool = True) -> None:
             enable_gil = sysconfig.get_config_var("Py_GIL_DISABLED") == 1
 
         if py_files:
-            if compiler == "nuitka":
-                _print(f"\n{_BOLD}{_CYAN}Preparing Python executables...{_RESET}")
-                if nuitka_opts:
-                    _print(
-                        f"{_YELLOW}Warning:{_RESET} Nuitka options are ignored; "
-                        "this mode installs executable Python scripts."
-                    )
-            else:
-                _require_tool("pyinstaller", "Install it with: pip install pyinstaller")
-                _print(f"\n{_BOLD}{_CYAN}Compiling with {compiler}...{_RESET}")
+            _print(f"\n{_BOLD}{_CYAN}Preparing Python executables...{_RESET}")
             try:
                 for idx, py_file in enumerate(py_files, 1):
                     full = os.path.join(tmp_bin, py_file)
                     _progress(idx, len(py_files), py_file)
-                    if compiler == "nuitka":
-                        result = _compile_nuitka_live(
-                            full, tmp_bin, py_file, opts=nuitka_opts,
-                            # Startup flags only matter for the command the
-                            # script itself provides; helper scripts keep their
-                            # own shebang.
-                            enable_gil=enable_gil and py_file == f"{pkg_name}.py",
-                            env=env if py_file == f"{pkg_name}.py" else None,
-                        )
-                    else:
-                        with spinner(f"{compiler}  {py_file}"):
-                            result = compile_py_pyinstaller(full, tmp_bin)
+                    result = _prepare_script_live(
+                        full, tmp_bin, py_file,
+                        enable_gil=enable_gil and py_file == f"{pkg_name}.py",
+                        env=env if py_file == f"{pkg_name}.py" else None,
+                    )
                     if result.returncode != 0:
-                        operation = "Script preparation" if compiler == "nuitka" else compiler
                         console.print(
-                            f"[red]Error:[/red] {_esc(operation)} failed for {_esc(py_file)}"
+                            f"[red]Error:[/red] Script preparation failed for {_esc(py_file)}"
                         )
                         stderr = (result.stderr or "").strip()
                         if stderr:
@@ -3083,14 +3011,6 @@ def _cmd_install(wld_file: str, log_action: bool = True) -> None:
             finally:
                 _progress_done()
 
-        binary_names = {os.path.splitext(py_file)[0] for py_file in py_files}
-        if compiler == "pyinstaller":
-            # Script preparation already removes its sources. Removing them
-            # again could delete an output such as helper.py from helper.py.py.
-            for py_file in py_files:
-                path = os.path.join(tmp_bin, py_file)
-                if os.path.exists(path):
-                    os.remove(path)
         for cache in ("__pycache__", ".mypy_cache", ".ruff_cache"):
             shutil.rmtree(os.path.join(tmp_bin, cache), ignore_errors=True)
 
@@ -3136,8 +3056,6 @@ def _cmd_install(wld_file: str, log_action: bool = True) -> None:
                     if not existed:
                         created_files.append(dst)
                     installed_files.append(entry)
-                    if entry in binary_names and compiler == "pyinstaller":
-                        os.chmod(dst, 0o755)
 
             if aliases:
                 keep = {str(rel) for rel in old_info.get("files", [])} if old_info else set()
@@ -3321,7 +3239,7 @@ def _cmd_update(wld_file: str) -> None:
             f"{old_info.get('version', '?')} -> {config['version']}"
         )
 
-    # _cmd_install() prepares scripts / compiles in a temporary directory and
+    # _cmd_install() prepares scripts in a temporary directory and
     # only touches installed files after that succeeds, so preparation/build
     # failures leave the previous version intact and installed.
     _cmd_install(wld_file, log_action=False)
@@ -3431,7 +3349,19 @@ def cmd_new(folder_name: str) -> None:
 
         _write_json(
             os.path.join(target, "config.json"),
-            {"name": pkg_name, "deps": [], "version": default_version, "desc": ""},
+            {
+                "name": pkg_name,
+                "version": default_version,
+                "desc": "",
+                "deps": [],
+                "entry": "main.py",
+                "aliases": [],
+                "env": {},
+                "auto_pip_install": None,
+                "min_weld_version": "",
+                "python_requires": "",
+                "requires": [],
+            },
         )
 
         _atomic_write(os.path.join(target, "bin", "main.py"), TEMPLATES["hello"]["code"])
@@ -3981,7 +3911,6 @@ def cmd_stats() -> None:
         default="-",
     ) or "-"
     n_templates  = len([f for f in os.listdir(WELD_TEMPLATES) if f.endswith(".py")])
-    cfg          = load_config().get("weld", {})
 
     _print(f"\n{_BOLD}{_CYAN}weld stats{_RESET}\n")
 
@@ -3999,9 +3928,7 @@ def cmd_stats() -> None:
     table.add_row("Pinned",              str(pinned))
     table.add_row("Last activity",       last_install)
     table.add_row("Templates available", str(n_templates))
-    table.add_row("Compiler",            cfg.get("compiler",      "nuitka"))
     table.add_row("Library install",     "copy as-is (no compilation)")
-    table.add_row("Nuitka options (ignored)", shlex.join(get_nuitka_opts()) or "-")
     table.add_row("Ruff options",        shlex.join(get_ruff_opts()) or "-")
     table.add_row("weld version",         VERSION)
     table.add_row("Python",              sys.version.split()[0])
@@ -4114,7 +4041,6 @@ def cmd_doctor() -> None:
                 f"{_DIM}({', '.join(sorted(needed[tool]))}){_RESET}"
             )
 
-    _print(f"{_DIM}nuitka options (ignored): {shlex.join(get_nuitka_opts()) or '(none)'}{_RESET}")
     _print(f"{_DIM}ruff options:   {shlex.join(get_ruff_opts()) or '(none)'}{_RESET}")
     _print()
 
@@ -4496,8 +4422,6 @@ _weld() {{
         '--template[Apply a template to current project]:template:({template_names})'
         '--templates[List available templates]'
         '--completions[Print completions]:shell:(zsh)'
-        '-Wnuitka[Save legacy Nuitka option(s), ignored in script mode]:opt:'
-        '-Enuitka[Remove saved legacy Nuitka option(s)]:opt:'
         '-Wruff[Add Ruff option(s), saved to config]:opt:'
         '-Eruff[Remove Ruff option(s) from config]:opt:'
         '--version[Show version]'
@@ -5353,7 +5277,7 @@ def cmd_self_upgrade(force: bool = False, yes: bool = False) -> None:
 # ---------------------------------------------------------------------------
 
 def _preprocess_tool_opt_args(argv: list[str]) -> list[str]:
-    """Rewrite ``-Wnuitka <opt>``-style pairs as ``-Wnuitka=<opt>``.
+    """Rewrite ``-Wruff <opt>``-style pairs as ``-Wruff=<opt>``.
 
     Tool options almost always start with ``-`` (e.g. ``--standalone``),
     which argparse would otherwise refuse as the value of a separate
@@ -5390,9 +5314,7 @@ def _main() -> None:
             "and downloaded from the link in list.json; local paths like "
             "./clock find clock.wld in the current directory.\n"
             "Tool options: -Wruff adds and -Eruff removes saved Ruff options "
-            "in ~/.weld/config.toml; they apply to --build immediately. "
-            "Legacy -Wnuitka/-Enuitka options are saved but ignored: the "
-            "nuitka mode now installs executable Python scripts without compiling."
+            "in ~/.weld/config.toml; they apply to --build immediately."
         ),
     )
 
@@ -5434,10 +5356,6 @@ def _main() -> None:
     parser.add_argument("--check-update", action="store_true", help="Check if a newer weld version is available")
     parser.add_argument("--yes",          action="store_true", help="Auto-confirm prompts (for --self-upgrade)")
     parser.add_argument("--force",        action="store_true", help="Force reinstall even if already on latest (for --self-upgrade)")
-    parser.add_argument("-Wnuitka", dest="wnuitka", metavar="<opt>", action="append", default=[],
-                        help="Save legacy Nuitka option(s) for compatibility (ignored in script mode)")
-    parser.add_argument("-Enuitka", dest="enuitka", metavar="<opt>", action="append", default=[],
-                        help="Remove saved legacy Nuitka option(s) (ignored in script mode)")
     parser.add_argument("-Wruff",   dest="wruff",   metavar="<opt>", action="append", default=[],
                         help='Add Ruff option(s), e.g. -Wruff "--ignore=F401" (repeatable; saved to config)')
     parser.add_argument("-Eruff",   dest="eruff",   metavar="<opt>", action="append", default=[],
@@ -5447,10 +5365,7 @@ def _main() -> None:
 
     # Apply -W/-E tool-option changes first so a combined command
     # (e.g. `weld --build app -Wruff "--ignore=F401"`) uses them now.
-    handled_tool_opts = _apply_tool_opt_changes("nuitka", args.wnuitka, args.enuitka)
-    handled_tool_opts = (
-        _apply_tool_opt_changes("ruff", args.wruff, args.eruff) or handled_tool_opts
-    )
+    handled_tool_opts = _apply_tool_opt_changes("ruff", args.wruff, args.eruff)
 
     if args.version:
         _print(f"weld {_CYAN}{_BOLD}{VERSION}{_RESET}")

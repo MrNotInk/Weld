@@ -96,7 +96,7 @@ def test_gil_startup_preserves_script_and_interpreter_options(
     source.write_bytes(shebang + PROBE)
     source.chmod(0o640)
 
-    result = weld_module.compile_py_nuitka(str(source), str(tmp_path), enable_gil=True)
+    result = weld_module.prepare_python_script(str(source), str(tmp_path), enable_gil=True)
     assert result.returncode == 0, result.stderr
     executable = tmp_path / "clock"
     assert executable.read_bytes() == expected + PROBE
@@ -123,7 +123,7 @@ def test_invalid_gil_shebang_does_not_remove_source(
     source = tmp_path / "clock.py"
     original = shebang + PROBE
     source.write_bytes(original)
-    result = weld_module.compile_py_nuitka(str(source), str(tmp_path), enable_gil=True)
+    result = weld_module.prepare_python_script(str(source), str(tmp_path), enable_gil=True)
     assert result.returncode != 0
     assert "Missing" in result.stderr
     assert source.read_bytes() == original
@@ -135,7 +135,7 @@ def test_gil_shebang_keeps_non_utf8_source_readable(
 ) -> None:
     source = tmp_path / "clock.py"
     source.write_bytes("# comment\n# coding: latin-1\nprint('café')\n".encode("latin-1"))
-    result = weld_module.compile_py_nuitka(str(source), str(tmp_path), enable_gil=True)
+    result = weld_module.prepare_python_script(str(source), str(tmp_path), enable_gil=True)
     assert result.returncode == 0, result.stderr
     run = subprocess.run(
         [str(tmp_path / "clock")], env=_runtime_env(),
@@ -152,7 +152,7 @@ def test_unrelated_runtime_warnings_are_not_suppressed(
         "import warnings\nwarnings.warn('unrelated warning', RuntimeWarning)\n",
         encoding="utf-8",
     )
-    result = weld_module.compile_py_nuitka(str(source), str(tmp_path), enable_gil=True)
+    result = weld_module.prepare_python_script(str(source), str(tmp_path), enable_gil=True)
     assert result.returncode == 0, result.stderr
     run = subprocess.run(
         [str(tmp_path / "clock")], env=_runtime_env(),

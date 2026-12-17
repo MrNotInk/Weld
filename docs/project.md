@@ -149,7 +149,7 @@ weld --build .            # or: cd .. && weld --build myapp
 
 ```
 myapp/
-├── config.json           # name/version/deps/desc
+├── config.json           # all supported package options with defaults
 ├── Readme
 ├── Changelog
 ├── plugins/__init__.py   # empty hook stubs
@@ -157,6 +157,12 @@ myapp/
     ├── main.py           # hello template
     └── libs/             # empty
 ```
+
+The generated `config.json` includes all supported package options. Its
+`auto_pip_install: null` uses Weld's global setting; set it to `true` or
+`false` to override that setting for this package. Empty lists, objects, and
+requirement strings leave those options inactive. See [config.md](config.md)
+for every option.
 
 `--build` then:
 
