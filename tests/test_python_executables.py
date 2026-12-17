@@ -1,4 +1,4 @@
-"""Focused coverage of the legacy Nuitka backend's script preparation."""
+"""Focused coverage of the executable Python script preparation."""
 
 from __future__ import annotations
 
@@ -69,9 +69,8 @@ def test_prepares_runnable_scripts(
     path.chmod(0o640)
     messages: list[str] = []
 
-    result = weld_module.compile_py_nuitka(
+    result = weld_module.prepare_python_script(
         str(path), str(tmp_path), line_cb=messages.append,
-        opts=["--standalone", "--jobs=4"],
     )
 
     assert result.returncode == 0, result.stderr
@@ -104,8 +103,7 @@ def test_resolves_paths_without_invoking_tools(
 
     monkeypatch.setattr(weld_module.subprocess, "Popen", unexpected_call)
     monkeypatch.setattr(weld_module.subprocess, "run", unexpected_call)
-    monkeypatch.setattr(weld_module, "get_nuitka_opts", unexpected_call)
-    result = weld_module.compile_py_nuitka(
+    result = weld_module.prepare_python_script(
         source.name if relative else str(source), "working directory",
     )
     assert result.returncode == 0, result.stderr
@@ -128,7 +126,7 @@ def test_never_overwrites_existing_output(
     else:
         output.symlink_to(tmp_path / "missing-target")
 
-    result = weld_module.compile_py_nuitka(str(source), str(tmp_path))
+    result = weld_module.prepare_python_script(str(source), str(tmp_path))
     assert result.returncode != 0
     assert "File exists" in result.stderr
     assert source.read_bytes() == original
@@ -163,7 +161,7 @@ def test_preparation_failure_keeps_source_and_cleans_output(
         monkeypatch.setattr(weld_module.os, "chmod", fail_chmod)
     else:
         monkeypatch.setattr(weld_module.os, "remove", fail_source_remove)
-    result = weld_module.compile_py_nuitka(str(source), str(tmp_path))
+    result = weld_module.prepare_python_script(str(source), str(tmp_path))
     assert result.returncode != 0
     assert "denied" in result.stderr
     assert source.read_bytes() == original
@@ -186,7 +184,7 @@ def test_invalid_input_fails_cleanly(
     if content is not None:
         source.write_bytes(content)
     messages: list[str] = []
-    result = weld_module.compile_py_nuitka(
+    result = weld_module.prepare_python_script(
         str(source), str(tmp_path), line_cb=messages.append,
     )
     assert result.returncode != 0
@@ -206,15 +204,15 @@ def test_display_wrapper_delegates_to_script_preparation(
     expected = subprocess.CompletedProcess(["app.py"], returncode, stdout="", stderr="")
     calls = []
 
-    def prepare(full_path, cwd, *, opts, enable_gil, env=None):
-        calls.append((full_path, cwd, opts, enable_gil, env))
+    def prepare(full_path, cwd, *, enable_gil, env=None):
+        calls.append((full_path, cwd, enable_gil, env))
         return expected
 
-    monkeypatch.setattr(weld_module, "compile_py_nuitka", prepare)
-    result = weld_module._compile_nuitka_live(
-        "app.py", ".", "app.py", opts=[], enable_gil=enable_gil,
+    monkeypatch.setattr(weld_module, "prepare_python_script", prepare)
+    result = weld_module._prepare_script_live(
+        "app.py", ".", "app.py", enable_gil=enable_gil,
         env={"CLOCK_MODE": "fast"},
     )
     assert result is expected
-    assert calls == [("app.py", ".", [], enable_gil, {"CLOCK_MODE": "fast"})]
+    assert calls == [("app.py", ".", enable_gil, {"CLOCK_MODE": "fast"})]
     assert ("✔" if returncode == 0 else "✘") in capsys.readouterr().out

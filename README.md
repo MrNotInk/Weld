@@ -6,15 +6,15 @@ A fast, lightweight Python application packaging and distribution tool designed 
 
 ## 🚀 Overview
 
-**Weld** simplifies Python app distribution by handling validation, executable script preparation, optional native compilation, dependency management, and local packaging into portable `.wld` archives. It includes built-in application templates, hooks for lifecycle plugins, and concurrent package locking.
+**Weld** simplifies Python app distribution by handling validation, executable script preparation, dependency management, and local packaging into portable `.wld` archives. It includes built-in application templates, hooks for lifecycle plugins, and concurrent package locking.
 
 ## ✨ Features
 
 * **Project Scaffolding**: Quickly create new project structures with ready-to-use templates (Flask, FastAPI, CLI, Daemon, TUI, Scraper, etc.).
 * **Code Validation**: Runs `ruff` checks and bytecode compilation (`py_compile`) before building.
-* **Executable Python Scripts**: The default (legacy `nuitka`) mode removes `.py`, ensures a shebang, and adds execute permissions without invoking Nuitka.
-* **Libraries Installed As-Is**: `bin/libs/` is copied verbatim into `~/.weld/bin/libs/` (no Cython, C compiler, or build step), exactly like script mode. Native PyInstaller builds stay optional.
-* **Custom Tool Options**: Add or remove saved Ruff options with `-Wruff` / `-Eruff` (e.g. `weld -Wruff "--ignore=F401"`). Legacy Nuitka option flags remain accepted but are ignored.
+* **Executable Python Scripts**: Weld removes `.py`, ensures a shebang, and adds execute permissions without invoking Nuitka.
+* **Libraries Installed As-Is**: `bin/libs/` is copied verbatim into `~/.weld/bin/libs/` without a compilation step.
+* **Custom Tool Options**: Add or remove saved Ruff options with `-Wruff` / `-Eruff` (e.g. `weld -Wruff "--ignore=F401"`).
 * **Package Archives (`.wld`)**: Archives your Python binaries, libraries, configurations, Readmes, and Changelogs into portable `.wld` files.
 * **Dependency Management**: Automatically manages and installs PyPI dependencies via `uv` or `pip` (can be disabled with `auto_pip_install = false`).
 * **Package Lifecycle**: Supports installing (from local `.wld` archives or
@@ -29,10 +29,7 @@ A fast, lightweight Python application packaging and distribution tool designed 
 * **Python 3.11+** — required both for Weld and for installed Python scripts.
   On Python 3.10 and older the `tomli` backport is used automatically.
 * **Linux or macOS** (Weld uses POSIX file locking and `.so` shared libraries).
-* **No executable compiler is needed by default.**
-  [PyInstaller](https://pyinstaller.org/) is only needed when
-  `compiler = "pyinstaller"` is selected. Its support for new Python releases
-  may lag; Python 3.11–3.13 are recommended for that mode.
+* **No executable compiler is needed.** Weld prepares Python scripts without compiling them.
 * **No compilers, Cython, or Python headers are needed for libraries.**
   Packages that ship `bin/libs/*.py` are installed by copying those files;
   nothing is cythonized, so this works on every Python that can import them
@@ -51,7 +48,7 @@ python weld.py --doctor
 ```
 
 `requirements.txt` installs the runtime dependencies (`rich`, `tomli-w`),
-the validator (`ruff`), and optional native build support (`pyinstaller`).
+and the validator (`ruff`).
 Nuitka, Cython, and setuptools are not needed: libraries are copied as-is.
 
 ### Updating Weld
@@ -125,19 +122,14 @@ Weld stores its state in `~/.weld/` and reads `~/.weld/config.toml`:
 
 ```toml
 [weld]
-compiler = "nuitka"        # legacy name: Python scripts; or "pyinstaller"
 default_version = "1.0.0"
 auto_pip_install = true    # install a package's deps on `weld --install`
-nuitka_opts = []           # legacy setting, saved but ignored
 ruff_opts = ["--no-cache", "--output-format=concise"]  # `ruff check` options
 ```
 
-Run `weld --doctor` at any time to check which tools are available. Optional
-tools are labelled accordingly. PyInstaller is not probed or listed by doctor;
-its availability is still checked during installation when
-`compiler = "pyinstaller"` is selected. Cython and setuptools are no longer
-probed or required because libraries are copied instead of compiled. The
-legacy `libs_compiler = "cython"` setting is still accepted and ignored.
+Older `compiler`, `libs_compiler`, and `nuitka_opts` settings are ignored and
+can be removed. PyInstaller builds and Nuitka option flags are no longer
+supported. Weld prepares executable Python scripts and copies libraries as-is.
 
 #### Detailed error logs
 
@@ -163,9 +155,9 @@ needed. If a report cannot be written, Weld warns without replacing the original
 error. These reports cover Weld's own operations, not errors from installed
 applications run directly (or after `--run` hands control to the application).
 
-#### Executable script mode (legacy `nuitka` setting)
+#### Executable script installation
 
-`--install` and `--update` no longer invoke Nuitka. For each top-level `.py`
+During `--install` and `--update`, for each top-level `.py`
 entry in `bin/`, Weld removes only the final `.py` suffix, preserves its
 existing shebang (or adds `#!/usr/bin/env python3`), and adds execute bits
 like `chmod +x`. `main.py` becomes the package name, for example
@@ -177,7 +169,6 @@ dependencies must be available when they run. Keep the intended virtual
 environment active when using the default `env python3` shebang. Source
 archives and project files are not changed; preparation happens in a temporary
 directory. Existing extensionless files are not overwritten by preparation.
-Choose `compiler = "pyinstaller"` if you need native executable builds instead.
 
 #### Libraries are copied, not compiled
 
@@ -242,10 +233,6 @@ combined with a command and then apply to that run immediately, e.g.
 `weld --build myapp -Wruff "--ignore=F401"`. Options are matched exactly,
 one flag at a time (remove `--output-format=concise`, not just
 `--output-format`). `--doctor` and `--stats` show the current lists.
-
-The legacy `-Wnuitka` / `-Enuitka` flags still save and remove `nuitka_opts`
-for compatibility with existing configurations, but those options are ignored
-and explicitly labelled as such. They do not enable native compilation.
 
 ## 🏁 Quick start
 
@@ -322,8 +309,7 @@ Detailed guides live in [`docs/`](docs/):
 ## 🧪 Tests
 
 The test-suite runs Weld end-to-end in an isolated `HOME`, executing the
-installed Python scripts directly and using a fake PyInstaller shim for
-native build tests. It never touches your real `~/.weld` and does not need
+installed Python scripts directly. It never touches your real `~/.weld` and does not need
 Nuitka, Cython, setuptools, or a C toolchain.
 
 ```bash

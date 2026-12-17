@@ -5,7 +5,7 @@ Weld has two configuration files:
 | File | Scope |
 |---|---|
 | `config.json` | One package/project: name, version, deps, entry, aliases, env, requirements. |
-| `~/.weld/config.toml` | Weld itself: compiler mode, defaults, saved tool options. |
+| `~/.weld/config.toml` | Weld itself: defaults and saved Ruff options. |
 
 Package layout and `config.json` in context: [project.md](project.md).
 
@@ -24,7 +24,7 @@ Only `name` and `version` are required.
 | `entry` | string | `main.py` | File in `bin/` that becomes the command. `.py` optional; a directory or missing file is an error. Honoured by `--install`, `--build`, `--template`. |
 | `aliases` | list of names | `[]` | Extra command names, each a `#!/bin/sh` launcher that `exec`s the real command. Duplicates and the package's own name are dropped. Path separators, reserved names and files owned by other packages are refused. |
 | `env` | object | `{}` | `NAME: value` pairs (values stringified, `true`/`false` rejected). Emitted as `NAME='value'` words in the command's `env -S` shebang. No quotes, newlines or NUL. |
-| `auto_pip_install` | `true`/`false` | unset | Overrides `[weld] auto_pip_install` for this package. Unset = use the global setting. |
+| `auto_pip_install` | `true`/`false`/`null` | `null` | Overrides `[weld] auto_pip_install` for this package. `null` or omitted = use the global setting. |
 | `min_weld_version` | string | `""` | Refuse to install when `weld --version` is older. |
 | `python_requires` | string | `""` | Comma-free specifier list: `>=3.11`, `>=3.11,<3.16`, `==3.12.*`, `!=3.13`, `~=3.11`, `<3.15`. |
 | `requires` | list of tool names | `[]` | Must exist on `PATH`. `[A-Za-z0-9][A-Za-z0-9_.+-]*`. |
@@ -94,24 +94,18 @@ global tool table is unchanged — nothing is probed there because of this field
 
 ```toml
 [weld]
-compiler = "nuitka"        # "nuitka" (legacy name) = executable Python scripts
-                           # "pyinstaller" = native onefile build
 default_version = "1.0.0"  # version used by --new
 auto_pip_install = true    # global dependency switch
-nuitka_opts = []           # legacy, saved but ignored
 ruff_opts = ["--no-cache", "--output-format=concise"]
 ```
 
-- `compiler = "nuitka"` is the legacy name for script mode; no Nuitka is
-  invoked.
-- `pyinstaller` requires PyInstaller at install time and does not support every
-  new Python release immediately.
-- `libs_compiler` from older versions is accepted and ignored — `bin/libs/` is
-  copied as-is, never compiled.
-- Manage Ruff options with `-Wruff "<opt>"` (add) and `-Eruff "<opt>"` (remove);
-  both are repeatable and are applied to that run as well. `-Wnuitka` /
-  `-Enuitka` still edit the legacy list. `--stats` and `--doctor` print the
-  current values.
+- `default_version` sets the starting version for new projects.
+- `auto_pip_install` controls dependency installation unless overridden by a
+  package's `config.json`.
+- Manage Ruff options with `-Wruff "<opt>"` (add) and `-Eruff "<opt>"` (remove).
+- Old `compiler`, `libs_compiler`, and `nuitka_opts` settings are ignored and
+  can be removed. Weld always prepares Python scripts and copies libraries;
+  PyInstaller builds and Nuitka option flags are no longer supported.
 - An invalid TOML file is a hard error with the file path and parser message.
 
 ---

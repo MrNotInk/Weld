@@ -13,14 +13,3 @@ tomli>=2.0.0; python_version < "3.11"
 
 # --- code validation ------------------------------------------------------
 ruff>=0.5.0
-
-# --- optional compilation engines -----------------------------------------
-# The default (legacy "nuitka") mode installs executable Python scripts;
-# it does not require Nuitka or any native compilation tool. Libraries in
-# bin/libs/ are copied as-is, so Cython and setuptools are not needed either.
-# PyInstaller is only required when compiler = "pyinstaller" is selected.
-pyinstaller>=6.0; python_version < "3.14"
-
-# Note: PyInstaller does not support every Python release on day one.
-# On a very new Python version, use the default script mode, install a
-# PyInstaller release that supports it manually, or use Python 3.11-3.13.

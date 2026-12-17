@@ -147,11 +147,8 @@ class WeldRunner:
 
     def set_config(self, **settings) -> None:
         defaults = {
-            "compiler": "nuitka",
-            "libs_compiler": "cython",
             "default_version": "1.0.0",
             "auto_pip_install": True,
-            "nuitka_opts": [],
             "ruff_opts": ["--no-cache", "--output-format=concise"],
         }
         defaults.update(settings)
@@ -250,6 +247,17 @@ def test_doctor_with_fake_tools(weld: WeldRunner) -> None:
 # new / template
 # ---------------------------------------------------------------------------
 
+def test_default_config_contains_only_supported_options(weld: WeldRunner) -> None:
+    weld.ok("--version")
+    import tomllib
+    config = tomllib.loads((weld.home / ".weld" / "config.toml").read_text())
+    assert config["weld"] == {
+        "default_version": "1.0.0",
+        "auto_pip_install": True,
+        "ruff_opts": ["--no-cache", "--output-format=concise"],
+    }
+
+
 def test_new_creates_project_skeleton(weld: WeldRunner) -> None:
     project = weld.new("myapp")
     assert (project / "config.json").is_file()
@@ -258,8 +266,14 @@ def test_new_creates_project_skeleton(weld: WeldRunner) -> None:
     assert (project / "Changelog").is_file()
     assert (project / "plugins" / "__init__.py").is_file()
     config = json.loads((project / "config.json").read_text(encoding="utf-8"))
-    assert config["name"] == "myapp"
-    assert config["version"] == "1.0.0"
+    assert config == {
+        "name": "myapp", "version": "1.0.0", "desc": "", "deps": [],
+        "entry": "main.py", "aliases": [], "env": {},
+        "auto_pip_install": None, "min_weld_version": "",
+        "python_requires": "", "requires": [],
+    }
+    # The generated config must also pass validation and work in a build.
+    weld.ok("--build", str(project))
 
 
 def test_new_absolute_path_uses_basename(weld: WeldRunner) -> None:
@@ -490,13 +504,13 @@ def test_run_forwards_script_arguments_and_exit_status(weld: WeldRunner) -> None
     assert json.loads(result.stdout) == args
 
 
-def test_install_uses_pyinstaller_when_configured(weld: WeldRunner) -> None:
+def test_legacy_compiler_config_is_ignored(weld: WeldRunner) -> None:
     weld.new("app")
     archive = weld.build("app")
-    weld.set_config(compiler="pyinstaller")
+    weld.set_config(compiler="pyinstaller", nuitka_opts=["--standalone"])
     weld.install(archive)
-    run = weld.ok("--run", "app")
-    assert "pyi-app" in run.stdout
+    assert "Hello, world!" in weld.ok("--run", "app").stdout
+    assert (weld.bin_dir / "app").read_bytes().startswith(b"#!")
 
 
 def test_reinstall_keeps_file_tracking(weld: WeldRunner) -> None:
@@ -553,17 +567,10 @@ def test_install_rejects_invalid_archive(weld: WeldRunner) -> None:
     assert "not a valid" in weld.fail("--install", str(bad)).stdout
 
 
-@pytest.mark.parametrize("compiler", ["nuitka", "pyinstaller"])
-def test_install_failure_leaves_no_files(weld: WeldRunner, compiler: str) -> None:
+def test_install_failure_leaves_no_files(weld: WeldRunner) -> None:
     project = weld.new("app")
-    weld.set_config(compiler=compiler)
-    if compiler == "nuitka":
-        # Script preparation must not overwrite an existing extensionless file.
-        (project / "bin" / "app").write_text("package data", encoding="utf-8")
-        expected_error = "File exists"
-    else:
-        _write_exe(weld.root / "fakebin" / "pyinstaller", _FAILING_COMPILER)
-        expected_error = "compiler exploded"
+    (project / "bin" / "app").write_text("package data", encoding="utf-8")
+    expected_error = "File exists"
     archive = weld.build("app")
     result = weld.fail("--install", str(archive))
     assert expected_error in result.stdout
@@ -661,10 +668,8 @@ def test_update_changes_version(weld: WeldRunner) -> None:
     assert "Hello, world!" in weld.ok("--run", "app").stdout
 
 
-@pytest.mark.parametrize("compiler", ["nuitka", "pyinstaller"])
-def test_failed_update_keeps_previous_version(weld: WeldRunner, compiler: str) -> None:
+def test_failed_update_keeps_previous_version(weld: WeldRunner) -> None:
     project = weld.new("app")
-    weld.set_config(compiler=compiler)
     archive = weld.build("app")
     weld.install(archive)
     previous_executable = (weld.bin_dir / "app").read_bytes()
@@ -673,14 +678,9 @@ def test_failed_update_keeps_previous_version(weld: WeldRunner, compiler: str) -
     config = json.loads(config_path.read_text(encoding="utf-8"))
     config["version"] = "2.0.0"
     config_path.write_text(json.dumps(config), encoding="utf-8")
-    if compiler == "nuitka":
-        (project / "bin" / "app").write_text("package data", encoding="utf-8")
-        expected_error = "File exists"
-        expected_output = "Hello, world!"
-    else:
-        _write_exe(weld.root / "fakebin" / "pyinstaller", _FAILING_COMPILER)
-        expected_error = "compiler exploded"
-        expected_output = "pyi-app"
+    (project / "bin" / "app").write_text("package data", encoding="utf-8")
+    expected_error = "File exists"
+    expected_output = "Hello, world!"
     archive = weld.build("app")
     result = weld.fail("--update", str(archive))
     assert expected_error in result.stdout
@@ -939,7 +939,7 @@ def test_version_matches_version_file(weld: WeldRunner) -> None:
 
 def test_help_lists_tool_opt_flags(weld: WeldRunner) -> None:
     result = weld.ok("--help")
-    for flag in ("-Wnuitka", "-Enuitka", "-Wruff", "-Eruff"):
+    for flag in ("-Wruff", "-Eruff"):
         assert flag in result.stdout
 
 
@@ -980,12 +980,6 @@ def test_eruff_missing_option_warns(weld: WeldRunner) -> None:
     assert "not found" in result.stdout
 
 
-def test_enuitka_missing_option_warns(weld: WeldRunner) -> None:
-    result = weld.ok("-Enuitka", "--standalone")
-    assert "Warning" in result.stdout
-    assert "not found" in result.stdout
-
-
 def test_wruff_duplicate_option_warns_and_is_stored_once(weld: WeldRunner) -> None:
     weld.ok("-Wruff", "--ignore=F401")
     result = weld.ok("-Wruff=--ignore=F401")  # also exercises the = spelling
@@ -994,7 +988,7 @@ def test_wruff_duplicate_option_warns_and_is_stored_once(weld: WeldRunner) -> No
 
 
 def test_tool_opt_empty_value_is_an_error(weld: WeldRunner) -> None:
-    assert "Error" in weld.fail("-Wnuitka", "").stdout
+    assert "Error" in weld.fail("-Wruff", "").stdout
     assert "Error" in weld.fail("-Eruff", "   ").stdout
 
 
@@ -1004,40 +998,6 @@ def test_tool_opts_from_config_file_are_used(weld: WeldRunner) -> None:
         ruff_opts=["--no-cache", "--output-format=concise", "--ignore=F401"]
     )
     weld.build("app")
-
-
-def test_legacy_nuitka_options_are_saved_but_never_invoke_nuitka(
-    weld: WeldRunner,
-) -> None:
-    weld.new("app")
-    archive = weld.build("app")
-
-    record = weld.root / "nuitka-called"
-    _write_exe(
-        weld.root / "fakebin" / "nuitka",
-        "#!/usr/bin/env python3\n"
-        "from pathlib import Path\n"
-        f"Path({str(record)!r}).write_text('unexpected Nuitka call')\n"
-        "raise SystemExit(99)\n",
-    )
-
-    # Old options remain manageable, but cannot change script preparation.
-    result = weld.ok("-Wnuitka", "--weld-test-opt=abc --jobs=4")
-    assert "ignored" in result.stdout
-    assert "--weld-test-opt=abc" in _config_text(weld)
-    assert "--jobs=4" in _config_text(weld)
-
-    result = weld.install(archive)
-    assert "Nuitka options are ignored" in result.stdout
-    assert not record.exists()
-    assert "Hello, world!" in weld.ok("--run", "app").stdout
-
-    weld.ok("-Enuitka", "--jobs=4")
-    assert "--jobs=4" not in _config_text(weld)
-    assert "--weld-test-opt=abc" in _config_text(weld)
-    weld.install(archive)
-    weld.ok("--doctor")
-    assert not record.exists()
 
 
 # ---------------------------------------------------------------------------
